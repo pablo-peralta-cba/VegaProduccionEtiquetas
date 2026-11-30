@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Etiquetas de producción</title>
+  <!--
+  Publicar este archivo como una página HTML en una URL HTTPS autorizada por IT.
+  No es suficiente subirlo a una biblioteca SharePoint que lo descargue o muestre una vista previa.
+  Entrada: #lote= seguido del JSON codificado con EncodeUrl() en Power Apps.
+  JSON: array de objetos {codigo, cliente, obra, descripcion, op, np}.
+  No consulta SharePoint ni cambia EtiquetaPendiente. El origen de la selección es la app.
+  No contiene claves ni SDK de autenticación. Solo solicita a QuickChart la imagen de cada código.
+  Probar el enlace completo desde la app con 2 piezas y con el mayor lote esperado.
+  El transporte por URL tiene límites según navegador/host; no garantiza lotes ilimitados.
+  -->
+  <style>
+    @page { size: 62mm 80mm; margin: 0; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; font-family: Arial, sans-serif; color: #000; }
+    body { background: #eef1f4; }
+    .controles { padding: 16px 20px; background: white; border-bottom: 1px solid #d7dde5; }
+    .controles h1 { margin: 0 0 8px; font-size: 20px; }
+    #estado { margin: 0 0 8px; max-width: 900px; white-space: pre-wrap; }
+    button { border: 0; border-radius: 5px; padding: 10px 16px; background: #235db5; color: white; cursor: pointer; font: inherit; }
+    button:disabled { opacity: .45; cursor: default; }
+    button + button { margin-left: 8px; }
+    .etiqueta {
+      background: white; width: 62mm; height: 80mm; padding: 3mm;
+      display: grid; grid-template-rows: 20mm 10mm 30mm 8mm; gap: 1mm;
+      align-content: start; break-inside: avoid; page-break-inside: avoid;
+    }
+    .datos, .descripcion, .codigo { min-width: 0; min-height: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+    .datos { font-size: 9pt; line-height: 1.15; }
+    .cliente { font-weight: bold; }
+    .descripcion { font-size: 8.5pt; line-height: 1.15; }
+    .qr { width: 30mm; height: 30mm; object-fit: contain; justify-self: center; }
+    .codigo { font-size: 8pt; line-height: 1.1; text-align: center; }
+    @media screen {
+      .etiqueta { margin: 16px auto; box-shadow: 0 2px 8px #0002; }
+    }
+    @media print {
+      .controles { display: none !important; }
+      html, body { width: 62mm; background: white; }
+      .etiqueta { margin: 0; box-shadow: none; }
+      .etiqueta + .etiqueta { break-before: page; page-break-before: always; }
+    }
+  </style>
+</head>
+<body>
+  <header class="controles">
+    <h1>Etiquetas de producción</h1>
+    <p id="estado" role="status">Esperando el lote de Power Apps.</p>
+    <button id="imprimir" disabled>Imprimir lote</button>
+    <button id="ejemplo">Ver ejemplo con datos ficticios</button>
+  </header>
+  <main id="etiquetas" aria-label="Etiquetas"></main>
+  <script>
+  'use strict';
+  let listo = false;
+  let renderActual = 0;
+  const estado = document.getElementById('estado');
+  const imprimir = document.getElementById('imprimir');
+  const ejemplo = document.getElementById('ejemplo');
+  const salida = document.getElementById('etiquetas');
+
+  function texto(valor) { return valor == null ? '' : String(valor); }
+  function normalizarNP(valor) { return texto(valor).trim().replace(/^NP[-/]\s*/i, ''); }
+  function validarLote(datos) {
+    if (!Array.isArray(datos) || datos.length === 0) throw new Error('El lote está vacío o no tiene el formato esperado.');
+    if (datos.length > 500) throw new Error('Este documento admite hasta 500 etiquetas.');
+    const codigos = new Set();
+    return datos.map((pieza, indice) => {
+      if (!pieza || typeof pieza !== 'object' || Array.isArray(pieza)) throw new Error('Pieza inválida en la posición ' + (indice + 1) + '.');
+      const codigo = texto(pieza.codigo).trim();
+      if (!codigo) throw new Error('Falta el código de la pieza ' + (indice + 1) + '.');
+      if (codigos.has(codigo)) throw new Error('Código duplicado en el lote: ' + codigo);
+      codigos.add(codigo);
+      return {
+        codigo, cliente: texto(pieza.cliente), obra: texto(pieza.obra),
+        descripcion: texto(pieza.descripcion), op: texto(pieza.op), np: normalizarNP(pieza.np)
+      };
+    });
+  }
+  function leerFragmento(fragmento) {
+    if (!fragmento.startsWith('#lote=')) throw new Error('Abrí esta página desde Confirmar selección en Power Apps.');
+    return validarLote(JSON.parse(decodeURIComponent(fragmento.slice(6))));
+  }
+  function elemento(tipo, clase, contenido) {
+    const nodo = document.createElement(tipo);
+    if (clase) nodo.className = clase;
+    if (contenido !== undefined) nodo.textContent = contenido;
+    return nodo;
+  }
+  function crearEtiqueta(pieza) {
+    const etiqueta = elemento('section', 'etiqueta');
+    const datos = elemento('div', 'datos');
+    datos.append(
+      elemento('div', 'cliente', pieza.cliente),
+      elemento('div', '', pieza.obra),
+      elemento('div', '', 'OP ' + pieza.op + (pieza.np ? ' | NP-' + pieza.np : ''))
+    );
+    const imagen = elemento('img', 'qr');
+    imagen.alt = 'QR de ' + pieza.codigo;
+    imagen.referrerPolicy = 'no-referrer';
+    imagen.dataset.codigo = pieza.codigo;
+    etiqueta.append(datos, elemento('div', 'descripcion', pieza.descripcion), imagen, elemento('div', 'codigo', pieza.codigo));
+    return etiqueta;
+  }
+  async function cargarQR(imagen) {
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { imagen.onload = imagen.onerror = null; reject(new Error('Se agotó el tiempo de carga de un QR.')); }, 45000);
+      imagen.onload = () => { clearTimeout(timer); resolve(); };
+      imagen.onerror = () => { clearTimeout(timer); reject(new Error('No se pudo cargar el QR de ' + imagen.dataset.codigo + '.')); };
+      imagen.src = 'https://quickchart.io/qr?text=' + encodeURIComponent(imagen.dataset.codigo) + '&size=300&margin=4';
+    });
+  }
+  function revisarTextos() {
+    const errores = [];
+    [...salida.querySelectorAll('.etiqueta')].forEach((etiqueta, indice) => {
+      for (const bloque of etiqueta.querySelectorAll('.datos, .descripcion, .codigo')) {
+        let tamano = parseFloat(getComputedStyle(bloque).fontSize);
+        const minimo = 7 * 96 / 72;
+        while ((bloque.scrollHeight > bloque.clientHeight + 1 || bloque.scrollWidth > bloque.clientWidth + 1) && tamano > minimo) {
+          tamano = Math.max(minimo, tamano - .25);
+          bloque.style.fontSize = tamano + 'px';
+        }
+        if (bloque.scrollHeight > bloque.clientHeight + 1 || bloque.scrollWidth > bloque.clientWidth + 1) errores.push(indice + 1);
+      }
+    });
+    if (errores.length) throw new Error('Hay texto demasiado extenso en la etiqueta ' + [...new Set(errores)].join(', ') + '. Revisá el diseño antes de imprimir.');
+  }
+  async function mostrarLote(datos, esEjemplo = false) {
+    const ejecucion = ++renderActual;
+    listo = false;
+    imprimir.disabled = true;
+    ejemplo.hidden = !esEjemplo;
+    salida.replaceChildren();
+    try {
+      const piezas = validarLote(datos);
+      estado.textContent = 'Preparando ' + piezas.length + ' etiquetas. Esperá a que carguen todos los QR.';
+      const fragmento = document.createDocumentFragment();
+      piezas.forEach(pieza => fragmento.append(crearEtiqueta(pieza)));
+      salida.append(fragmento);
+      const imagenes = [...salida.querySelectorAll('img.qr')];
+      let siguiente = 0;
+      const trabajador = async () => {
+        while (siguiente < imagenes.length && ejecucion === renderActual) {
+          const imagen = imagenes[siguiente++];
+          await cargarQR(imagen);
+        }
+      };
+      await Promise.all(Array.from({length: Math.min(4, imagenes.length)}, trabajador));
+      await document.fonts.ready;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      if (ejecucion !== renderActual) return;
+      revisarTextos();
+      listo = true;
+      imprimir.disabled = false;
+      estado.textContent = (esEjemplo ? 'Ejemplo con datos ficticios. ' : '') + piezas.length + ' etiquetas listas. Usá Ctrl+P o Cmd+P. En la Brother: papel 62 × 80 mm, todas las páginas, una copia y corte entre etiquetas. Desactivá encabezados y pies del navegador.';
+    } catch (error) {
+      if (ejecucion !== renderActual) return;
+      estado.textContent = error.message + ' No confirmes estas etiquetas como impresas. Volvé a abrir el lote desde Power Apps para reintentar.';
+    }
+  }
+  function iniciar() {
+    try {
+      const datos = leerFragmento(location.hash);
+      mostrarLote(datos);
+    } catch (error) {
+      ++renderActual;
+      listo = false;
+      imprimir.disabled = true;
+      salida.replaceChildren();
+      estado.textContent = error.message;
+      ejemplo.hidden = false;
+    }
+  }
+  imprimir.addEventListener('click', () => { if (listo) window.print(); });
+  document.addEventListener('keydown', event => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'p' && !listo) {
+      event.preventDefault();
+      estado.textContent = 'Esperá a que todas las etiquetas estén listas antes de imprimir.';
+    }
+  });
+  ejemplo.addEventListener('click', () => mostrarLote([1, 2, 3].map(n => ({
+    codigo: '100-00001-000-' + n, cliente: 'Cliente de ejemplo', obra: 'Obra de prueba',
+    descripcion: 'Pieza de demostración ' + n, op: '100', np: 'NP-200'
+  })), true));
+  window.addEventListener('hashchange', iniciar);
+  iniciar();
+  </script>
+</body>
+</html>
