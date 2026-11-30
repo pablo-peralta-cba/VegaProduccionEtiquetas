@@ -6,14 +6,10 @@
   <meta name="referrer" content="no-referrer">
   <title>Etiquetas de producción</title>
   <!--
-  Publicar este archivo como una página HTML en una URL HTTPS autorizada por IT.
-  No es suficiente subirlo a una biblioteca SharePoint que lo descargue o muestre una vista previa.
   Entrada: #lote= seguido del JSON codificado con EncodeUrl() en Power Apps.
   JSON: array de objetos {codigo, cliente, obra, descripcion, op, np}.
   No consulta SharePoint ni cambia EtiquetaPendiente. El origen de la selección es la app.
-  No contiene claves ni SDK de autenticación. Solo solicita a QuickChart la imagen de cada código.
-  Probar el enlace completo desde la app con 2 piezas y con el mayor lote esperado.
-  El transporte por URL tiene límites según navegador/host; no garantiza lotes ilimitados.
+  Solo solicita a QuickChart la imagen de cada código.
   -->
   <style>
     @page { size: 62mm 80mm; margin: 0; }
